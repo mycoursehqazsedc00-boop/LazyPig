@@ -108,6 +108,37 @@ local GossipOptions = {}
 local GossipTexts = {}
 local AutoRolledIDs = {}
 
+local HAS_FLASH = false
+local HAS_XP3 = false
+local HAS_IS_MOUNTED = false
+local HAS_CANCEL_SPELL_BY_NAME = false
+local HAS_C_GOSSIP = false
+local HAS_C_CONTAINER = false
+local HAS_C_ITEM_MAXSTACK = false
+local itemBuf = {}
+
+local GossipIconToType = {
+	[0] = "gossip",
+	[1] = "vendor",
+	[2] = "taxi",
+	[3] = "trainer",
+	[4] = "healer",
+	[5] = "binder",
+	[6] = "banker",
+	[7] = "petition",
+	[8] = "tabard",
+	[9] = "battlemaster",
+	[10] = "auctioneer",
+}
+
+local function LazyPig_FlashClient()
+	if HAS_FLASH then
+		FlashClientIcon()
+	elseif HAS_XP3 then
+		UnitXP("notify", "taskbarIcon")
+	end
+end
+
 ScheduleSplit.active = nil
 ScheduleSplit.sslot = {}
 ScheduleSplit.dbag = {}
@@ -403,6 +434,14 @@ function LazyPig_OnEvent(event)
 		DEFAULT_CHAT_FRAME:AddMessage(title.." v"..version.."|cffffffff".." loaded, type".."|cff00eeee".." /lp".."|cffffffff for options")
 
 	elseif event == "PLAYER_LOGIN" then
+		HAS_FLASH = (type(FlashClientIcon) == "function")
+		HAS_XP3 = pcall(UnitXP, "nop", "nop")
+		HAS_IS_MOUNTED = (type(IsMounted) == "function")
+		HAS_CANCEL_SPELL_BY_NAME = (type(CancelSpellByName) == "function")
+		HAS_C_GOSSIP = (type(C_GossipInfo) == "table" and type(C_GossipInfo.GetOptions) == "function")
+		HAS_C_CONTAINER = (type(C_Container) == "table" and type(C_Container.GetContainerItemInfo) == "function")
+		HAS_C_ITEM_MAXSTACK = (type(C_Item) == "table" and type(C_Item.GetItemMaxStackSizeByID) == "function")
+
 		LazyPig_CreateOptionsFrame()
 		LazyPig_CreateKeybindsFrame()
 
@@ -577,7 +616,17 @@ function LazyPig_OnEvent(event)
 		local gossipbreak = nil
 		local processgossip = LPCONFIG.GOSSIP and not IsShiftKeyDown()
 
-		GossipTexts[1],GossipOptions[1],GossipTexts[2],GossipOptions[2],GossipTexts[3],GossipOptions[3],GossipTexts[4],GossipOptions[4],GossipTexts[5],GossipOptions[5] = GetGossipOptions()
+		local gossipCount = 5
+		if HAS_C_GOSSIP then
+			local opts = C_GossipInfo.GetOptions()
+			gossipCount = table.getn(opts)
+			for i = 1, gossipCount do
+				GossipTexts[i] = opts[i].name
+				GossipOptions[i] = GossipIconToType[opts[i].icon] or "gossip"
+			end
+		else
+			GossipTexts[1],GossipOptions[1],GossipTexts[2],GossipOptions[2],GossipTexts[3],GossipOptions[3],GossipTexts[4],GossipOptions[4],GossipTexts[5],GossipOptions[5] = GetGossipOptions()
+		end
 		dsc = GossipTexts[1] or ""
 
 		ActiveQuest = LazyPig_ProcessQuests(GetGossipActiveQuests())
@@ -596,7 +645,7 @@ function LazyPig_OnEvent(event)
 		--DEFAULT_CHAT_FRAME:AddMessage("active: "..table.getn(ActiveQuest))
 		--DEFAULT_CHAT_FRAME:AddMessage("available: "..table.getn(AvailableQuest))
 
-		for i=1, 5 do
+		for i=1, gossipCount do
 			if not GossipOptions[i] then
 				break
 			end
@@ -647,6 +696,7 @@ function LazyPig_OnEvent(event)
 		LazyPig_AutoSummon();
 
 	elseif event == "PARTY_INVITE_REQUEST" then
+		LazyPig_FlashClient()
 		local check1 = not LPCONFIG.DINV or LPCONFIG.DINV and not LazyPig_BG() and not LazyPig_Queue()
 		local isGuildMate, isFriend = IsGuildMate(arg1), IsFriend(arg1) -- PERF: each is a full guild/friend-list scan; compute once
 		local check2 = LPCONFIG.GINV and isGuildMate or LPCONFIG.FINV and isFriend or not isGuildMate and not isFriend and LPCONFIG.SINV
@@ -654,6 +704,7 @@ function LazyPig_OnEvent(event)
 			AcceptGroupInvite();
 		end
 	elseif event == "RESURRECT_REQUEST" and LPCONFIG.REZ then
+		LazyPig_FlashClient()
 		UIErrorsFrame:AddMessage(arg1.." - Resurrection")
 		TargetByName(arg1, true)
 		if GetCorpseRecoveryDelay() == 0 and (LazyPig_Raid() or LazyPig_Dungeon() or LazyPig_BG()) and UnitIsPlayer("target") and UnitIsVisible("target") and not UnitAffectingCombat("target") then
@@ -782,6 +833,7 @@ function LazyPig_AutoSummon()
 	if not player_summon_message and expireTime ~= 0 then
 		player_summon_message = true
 		player_summon_confirm = true
+		LazyPig_FlashClient()
 		DEFAULT_CHAT_FRAME:AddMessage("LazyPig: Auto Summon in "..math.floor(expireTime).."s", 1.0, 1.0, 0.0);
 
 	elseif expireTime <= 3 or keyenter then
@@ -869,6 +921,7 @@ function LazyPig_AutoJoinBG(index, map_name)
 		expireTime = math.floor(expireTime);
 		if not player_bg_message and expireTime > 3 and GetTime() > delayaction then
 			player_bg_message = true
+			LazyPig_FlashClient()
 			DEFAULT_CHAT_FRAME:AddMessage("LazyPig: Auto Join ".. map_name.." in "..expireTime.."s", 1.0, 1.0, 0.0)
 
 		elseif expireTime <= 3 or keyenter then
@@ -1325,6 +1378,7 @@ local dismountStrings = {
 }
 
 function LazyPig_Dismount()
+	if HAS_IS_MOUNTED and not IsMounted() then return end
 	if Dismount then return Dismount() end
 	local buff = 0
 	while GetPlayerBuff(buff) >= 0 do
@@ -1356,6 +1410,11 @@ function LazyPig_DropWSGFlag_NoggBuff()
 	local tooltipfind2 = "You feel light"
 	local tooltipfind3 = "Slow Fall"
 
+	if HAS_CANCEL_SPELL_BY_NAME then
+		CancelSpellByName(tooltipfind1)
+		CancelSpellByName(tooltipfind3)
+	end
+
 	while GetPlayerBuff(counter) >= 0 do
 		local index, untilCancelled = GetPlayerBuff(counter)
 		LazyPig_Buff_Tooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
@@ -1374,6 +1433,9 @@ function LazyPig_DropWSGFlag_NoggBuff()
 end
 
 function LazyPig_ItemIsTradeable(bag, item)
+	if HAS_C_CONTAINER and C_Container.GetContainerItemInfo(bag, item, itemBuf) and itemBuf.isBound then
+		return false
+	end
 	LazyPig_Buff_Tooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
 	LazyPig_Buff_Tooltip:SetBagItem(bag, item)
 	for i = 1, LazyPig_Buff_Tooltip:NumLines(), 1 do
@@ -1488,9 +1550,23 @@ function LazyPig_UseContainerItem(ParentID,ItemID)
 		last_click = GetTime()
 
 		ItemArray = twipe(ItemArray)
-		local name, id = LazyPig_DecodeItemLink(GetContainerItemLink(ParentID,ItemID))
-		if not id then return end
-		local _, _, _, _, _, _, maxstack = GetItemInfo(id)
+		local name, id, maxstack, targetItemID
+		if HAS_C_CONTAINER then
+			local info = C_Container.GetContainerItemInfo(ParentID, ItemID, itemBuf)
+			if not info then return end
+			targetItemID = info.itemID
+			name = info.itemName
+			if HAS_C_ITEM_MAXSTACK and targetItemID then
+				maxstack = C_Item.GetItemMaxStackSizeByID(targetItemID)
+			end
+			if not maxstack and info.hyperlink then
+				_, _, _, _, _, _, maxstack = GetItemInfo(info.hyperlink)
+			end
+		else
+			name, id = LazyPig_DecodeItemLink(GetContainerItemLink(ParentID,ItemID))
+			if not id then return end
+			_, _, _, _, _, _, maxstack = GetItemInfo(id)
+		end
 		if not maxstack then return end
 		local out_slpit = tmp_splitval
 
@@ -1509,19 +1585,31 @@ function LazyPig_UseContainerItem(ParentID,ItemID)
 			cursoritem = true
 		end
 
-		if name then
+		if name or targetItemID then
 			for b=0, NUM_BAG_FRAMES do
 				local bagslots = GetContainerNumSlots(b)
 				if bagslots and bagslots > 0 then
 					for s=1, bagslots do
-						local link = GetContainerItemLink(b, s)
-						local n, c, l = GetContainerItemInfo(b, s)
+						local link, n, c, l, slotItemID
+						if HAS_C_CONTAINER then
+							local slotInfo = C_Container.GetContainerItemInfo(b, s, itemBuf)
+							if slotInfo then
+								link = slotInfo.hyperlink
+								n = slotInfo.itemName
+								c = slotInfo.stackCount
+								l = slotInfo.isLocked
+								slotItemID = slotInfo.itemID
+							end
+						else
+							link = GetContainerItemLink(b, s)
+							n, c, l = GetContainerItemInfo(b, s)
+						end
 						if not cursoritem or cursoritem and not (b == ParentID and s == ItemID) then
 							if not link and not dbag and not dslot then
 								dbag, dslot = b, s
 								--DEFAULT_CHAT_FRAME:AddMessage(b.." "..s.." - scan mode1")
 							elseif n then
-								if n == name then
+								if (targetItemID and slotItemID and slotItemID == targetItemID) or n == name then
 								--if (string.find(n, name) or n == name) then
 									if not l then
 										if not (itemCount < out_slpit) and not dbag and not dslot and c < out_slpit then
