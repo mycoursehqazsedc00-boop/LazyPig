@@ -131,6 +131,26 @@ local GossipIconToType = {
 	[10] = "auctioneer",
 }
 
+local function LazyPig_FindGroupUnitByName(name)
+	if not name then return nil end
+	local raidCount = GetNumRaidMembers()
+	if raidCount and raidCount > 0 then
+		for i = 1, raidCount do
+			local unit = "raid"..i
+			if UnitName(unit) == name then return unit end
+		end
+	else
+		local partyCount = GetNumPartyMembers()
+		if partyCount and partyCount > 0 then
+			for i = 1, partyCount do
+				local unit = "party"..i
+				if UnitName(unit) == name then return unit end
+			end
+		end
+	end
+	return nil
+end
+
 local function LazyPig_FlashClient()
 	if HAS_FLASH then
 		FlashClientIcon()
@@ -203,7 +223,11 @@ function LazyPig_OnLoad()
 	this:RegisterEvent("PLAYER_DEAD")
 	this:RegisterEvent("PLAYER_AURAS_CHANGED")
 	this:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
-	this:RegisterEvent("UNIT_INVENTORY_CHANGED")
+	if this.RegisterUnitEvent then
+		this:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+	else
+		this:RegisterEvent("UNIT_INVENTORY_CHANGED")
+	end
 	this:RegisterEvent("UI_INFO_MESSAGE")
 end
 
@@ -706,14 +730,24 @@ function LazyPig_OnEvent(event)
 	elseif event == "RESURRECT_REQUEST" and LPCONFIG.REZ then
 		LazyPig_FlashClient()
 		UIErrorsFrame:AddMessage(arg1.." - Resurrection")
-		TargetByName(arg1, true)
-		if GetCorpseRecoveryDelay() == 0 and (LazyPig_Raid() or LazyPig_Dungeon() or LazyPig_BG()) and UnitIsPlayer("target") and UnitIsVisible("target") and not UnitAffectingCombat("target") then
-			AcceptResurrect()
-			StaticPopup_Hide("RESURRECT_NO_TIMER");
-			StaticPopup_Hide("RESURRECT_NO_SICKNESS");
-			StaticPopup_Hide("RESURRECT");
+		if GetCorpseRecoveryDelay() == 0 and (LazyPig_Raid() or LazyPig_Dungeon() or LazyPig_BG()) then
+			local unit = LazyPig_FindGroupUnitByName(arg1)
+			local usedTarget = false
+			if not unit then
+				TargetByName(arg1, true)
+				unit = "target"
+				usedTarget = true
+			end
+			if UnitIsPlayer(unit) and UnitIsVisible(unit) and not UnitAffectingCombat(unit) then
+				AcceptResurrect()
+				StaticPopup_Hide("RESURRECT_NO_TIMER");
+				StaticPopup_Hide("RESURRECT_NO_SICKNESS");
+				StaticPopup_Hide("RESURRECT");
+			end
+			if usedTarget then
+				TargetLastTarget();
+			end
 		end
-		TargetLastTarget();
 	end
 	--DEFAULT_CHAT_FRAME:AddMessage(event);
 end
